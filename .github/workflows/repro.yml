@@ -1,0 +1,45 @@
+name: pyrefly primer build cost
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  NEW: 9ffe0995d0c435fd005e27da6d00fe4e2ba83fa9
+  BASE: a37d8f2fa189f1786a3cf8669e50b054dd754cb7
+jobs:
+  traced:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: pyrefly-org/pyrefly, ref: "${{ env.NEW }}", path: pyrefly_to_test, persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: stable }
+      - name: Runner hardware
+        run: nproc; free -g | head -2
+      - uses: LalitMaganti/buildprof@v0.3.0
+        with:
+          artifact-name: pyrefly-release-clean
+          command: cd pyrefly_to_test && cargo build --release --manifest-path pyrefly/Cargo.toml
+  untraced:
+    strategy:
+      fail-fast: false
+      matrix:
+        layout: [separate, shared]
+        attempt: [1, 2]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: pyrefly-org/pyrefly, ref: "${{ env.NEW }}", path: pyrefly_to_test, fetch-depth: 0, persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: stable }
+      - name: Build new then base (as ci_mypy_primer_run.yml)
+        shell: bash
+        run: |
+          cd pyrefly_to_test
+          cargo fetch --manifest-path pyrefly/Cargo.toml -q
+          T1=$PWD/../t_new; T2=$PWD/../t_new
+          [ "${{ matrix.layout }}" = separate ] && T2=$PWD/../t_old
+          s=$(date +%s); CARGO_TARGET_DIR=$T1 cargo build --release --manifest-path pyrefly/Cargo.toml; e=$(date +%s); echo "NEW_BUILD_SECONDS=$((e-s))"
+          cp $T1/release/pyrefly ../pyrefly-new
+          git checkout -q $BASE
+          s=$(date +%s); CARGO_TARGET_DIR=$T2 cargo build --release --manifest-path pyrefly/Cargo.toml; e=$(date +%s); echo "BASE_BUILD_SECONDS=$((e-s))"
