@@ -89,7 +89,6 @@ jobs:
           git checkout -b base_commit $MERGE_BASE
           echo "base commit"
           git rev-list --format=%s --max-count=1 base_commit
-          git checkout $NEW
 
           echo ''
           cd ..
@@ -102,7 +101,7 @@ jobs:
             BINARY_DIR=$BASE_DIR/pyrefly_$side/target/release
             mkdir -p $BINARY_DIR
             cp pyrefly_bin/$side/pyrefly-real $BINARY_DIR/pyrefly-real
-            cp pyrefly_to_test/scripts/pyrefly_primer_wrapper.sh $BINARY_DIR/pyrefly
+            git -C pyrefly_to_test show $NEW:scripts/pyrefly_primer_wrapper.sh > $BINARY_DIR/pyrefly
             chmod +x $BINARY_DIR/pyrefly-real $BINARY_DIR/pyrefly
           done
 
