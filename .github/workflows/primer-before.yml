@@ -1,0 +1,132 @@
+name: "primer before (upstream)"
+
+on:
+  # Only run on PR, since we diff against master
+  pull_request:
+    paths:
+    - 'pyrefly/lib/**'
+    - 'pyrefly/third_party/**'
+    - '.github/workflows/ci_mypy_primer_run.yml'
+
+permissions:
+  contents: read
+env:
+  NEW: 9ffe0995d0c435fd005e27da6d00fe4e2ba83fa9
+  BASE: a37d8f2fa189f1786a3cf8669e50b054dd754cb7
+
+jobs:
+  mypy_primer:
+    name: Run mypy_primer
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        shard-index: [0, 7, 14]
+      fail-fast: false
+    timeout-minutes: 150
+    env:
+      PYREFLY_SCRIPTS_DIR: ${{ github.workspace }}/pyrefly_to_test/scripts
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: pyrefly-org/pyrefly
+          ref: ${{ env.NEW }}
+          path: pyrefly_to_test
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          python -m pip install -U pip
+          pip install git+https://github.com/hauntsaninja/mypy_primer.git
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+      - name: Run mypy_primer
+        shell: bash
+        run: |
+          cd pyrefly_to_test
+          echo "new commit"
+          git rev-list --format=%s --max-count=1 $NEW
+
+          MERGE_BASE=$BASE
+          git checkout -b base_commit $MERGE_BASE
+          echo "base commit"
+          git rev-list --format=%s --max-count=1 base_commit
+
+          echo ''
+          cd ..
+
+          BASE_DIR=$(pwd)/primer_base
+          mkdir -p $BASE_DIR
+
+          # Build pyrefly for "new" commit and install wrapper
+          NEW_DIR=$BASE_DIR/pyrefly_new
+          mkdir -p $NEW_DIR
+          cd pyrefly_to_test && git checkout $NEW
+          CARGO_TARGET_DIR=$NEW_DIR/target cargo build --release --manifest-path pyrefly/Cargo.toml
+          BINARY_DIR=$NEW_DIR/target/release
+          mv $BINARY_DIR/pyrefly $BINARY_DIR/pyrefly-real
+          cp scripts/pyrefly_primer_wrapper.sh $BINARY_DIR/pyrefly
+          chmod +x $BINARY_DIR/pyrefly
+
+          # Build pyrefly for "old" commit and install wrapper
+          OLD_DIR=$BASE_DIR/pyrefly_old
+          mkdir -p $OLD_DIR
+          git checkout base_commit
+          CARGO_TARGET_DIR=$OLD_DIR/target cargo build --release --manifest-path pyrefly/Cargo.toml
+          BINARY_DIR=$OLD_DIR/target/release
+          mv $BINARY_DIR/pyrefly $BINARY_DIR/pyrefly-real
+          # Use the wrapper from the new commit (old commit may not have it)
+          git checkout $NEW -- scripts/pyrefly_primer_wrapper.sh
+          cp scripts/pyrefly_primer_wrapper.sh $BINARY_DIR/pyrefly
+          chmod +x $BINARY_DIR/pyrefly
+
+          cd ..
+          # fail action if exit code isn't zero or one
+          (
+            MYPY_PRIMER_NO_REBUILD=1 mypy_primer \
+            --repo pyrefly_to_test \
+            --base-dir $BASE_DIR \
+            --cargo-profile release \
+            --new $NEW --old base_commit \
+            --num-shards 15 --shard-index ${{ matrix.shard-index }} \
+            --debug \
+            --project-selector '^(?!.*(python/cpython|sympy/sympy))' \
+            --type-checker pyrefly \
+            --output concise \
+            | tee diff_${{ matrix.shard-index }}.txt
+          ) || [ $? -eq 1 ]
+      - if: ${{ matrix.shard-index == 0 }}
+        name: Save PR number
+        run: |
+          echo ${{ github.event.pull_request.number }} | tee pr_number.txt
+      - name: Upload mypy_primer diff + PR number
+        uses: actions/upload-artifact@v6
+        if: ${{ matrix.shard-index == 0 }}
+        with:
+          name: mypy_primer_diffs-${{ matrix.shard-index }}
+          path: |
+            diff_${{ matrix.shard-index }}.txt
+            pr_number.txt
+          retention-days: 1
+      - name: Upload mypy_primer diff
+        uses: actions/upload-artifact@v6
+        if: ${{ matrix.shard-index != 0 }}
+        with:
+          name: mypy_primer_diffs-${{ matrix.shard-index }}
+          path: diff_${{ matrix.shard-index }}.txt
+          retention-days: 1
+
+  join_artifacts:
+    name: Join artifacts
+    runs-on: ubuntu-latest
+    needs: [mypy_primer]
+    steps:
+      - name: Merge artifacts
+        uses: actions/upload-artifact/merge@v4
+        with:
+          name: mypy_primer_diffs
+          pattern: mypy_primer_diffs-*
