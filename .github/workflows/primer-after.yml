@@ -1,12 +1,7 @@
 name: "primer after (build once)"
 
 on:
-  # Only run on PR, since we diff against master
-  pull_request:
-    paths:
-    - 'pyrefly/lib/**'
-    - 'pyrefly/third_party/**'
-    - '.github/workflows/ci_mypy_primer_run.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
