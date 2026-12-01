@@ -8,6 +8,7 @@ env:
   BASE: a37d8f2fa189f1786a3cf8669e50b054dd754cb7
 jobs:
   traced:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,6 +22,7 @@ jobs:
           artifact-name: pyrefly-release-clean
           command: cd pyrefly_to_test && cargo build --release --manifest-path pyrefly/Cargo.toml
   untraced:
+    if: false
     strategy:
       fail-fast: false
       matrix:
@@ -43,3 +45,23 @@ jobs:
           cp $T1/release/pyrefly ../pyrefly-new
           git checkout -q $BASE
           s=$(date +%s); CARGO_TARGET_DIR=$T2 cargo build --release --manifest-path pyrefly/Cargo.toml; e=$(date +%s); echo "BASE_BUILD_SECONDS=$((e-s))"
+  bench_profile:
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { repository: pyrefly-org/pyrefly, ref: "${{ env.NEW }}", path: pyrefly_to_test, fetch-depth: 0, persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: stable }
+      - name: Build new then base with --profile bench (separate target dirs, as today)
+        shell: bash
+        run: |
+          cd pyrefly_to_test
+          cargo fetch --manifest-path pyrefly/Cargo.toml -q
+          s=$(date +%s); CARGO_TARGET_DIR=$PWD/../t_new cargo build --profile bench --manifest-path pyrefly/Cargo.toml; e=$(date +%s); echo "NEW_BUILD_SECONDS=$((e-s))"
+          git checkout -q $BASE
+          s=$(date +%s); CARGO_TARGET_DIR=$PWD/../t_old cargo build --profile bench --manifest-path pyrefly/Cargo.toml; e=$(date +%s); echo "BASE_BUILD_SECONDS=$((e-s))"
+          ls -la ../t_new/bench/pyrefly
